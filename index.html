@@ -42,7 +42,7 @@
 </head>
 <body>
 <script>
-  // 试填版单一目标分类任务；三个类别的刺激词均从 stimuli.js 读取。
+  // 训练使用慢传统运动；正式实验使用四类运动，刺激词从 stimuli.js 读取。
   const experimentId = window.DATAPIPE_EXPERIMENT_ID;
   if (!experimentId || experimentId === 'PASTE_DATAPIPE_ID_HERE') {
     document.body.innerHTML = '<main class="card" style="max-width:680px;margin:8vh auto"><h1>尚未配置 DataPipe</h1><p>请先把 DataPipe 控制台中的实验 ID 填入 config.js，再发布此网页。</p></main>';
@@ -51,17 +51,24 @@
   const participantId = crypto.randomUUID();
   const touchMode = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
   const material = window.EXPERIMENT_STIMULI || {};
-  const targetLabel = material.targetLabel || '慢传统';
-  const words = {
-    [targetLabel]: material.targetWords || [],
+  const targets = material.targets || [];
+  const sentimentWords = {
     积极: material.positiveWords || [],
     消极: material.negativeWords || []
   };
-  if (targetLabel === '积极' || targetLabel === '消极' ||
-      Object.values(words).some(list => !Array.isArray(list) || list.length < 4 ||
-        list.some(word => typeof word !== 'string' || !word.trim())) ||
-      new Set(Object.values(words).flat()).size !== Object.values(words).flat().length) {
-    document.body.innerHTML = '<main class="card" style="max-width:680px;margin:8vh auto"><h1>刺激词配置有误</h1><p>请在 stimuli.js 中为三个类别各填写至少 4 个有效词，并确保所有词语都不重复。</p></main>';
+  const validWords = list => Array.isArray(list) && list.length >= 4 &&
+    list.every(word => typeof word === 'string' && word.trim());
+  if (!Array.isArray(targets) || targets.length !== 4 ||
+      targets.some((target, index) => !target || target.id !== ['A', 'B', 'C', 'D'][index] ||
+        typeof target.label !== 'string' || !target.label.trim() ||
+        ['积极', '消极'].includes(target.label) || !validWords(target.words)) ||
+      new Set(targets.map(target => target.label)).size !== targets.length ||
+      Object.values(sentimentWords).some(list => !validWords(list)) ||
+      targets.some(target => {
+        const allWords = [...target.words, ...Object.values(sentimentWords).flat()];
+        return new Set(allWords).size !== allWords.length;
+      })) {
+    document.body.innerHTML = '<main class="card" style="max-width:680px;margin:8vh auto"><h1>刺激词配置有误</h1><p>请在 stimuli.js 中按 A、B、C、D 顺序配置四类运动，并为每类运动、积极词和消极词各填写至少 4 个有效词。同一任务中的词语不能重复。</p></main>';
     throw new Error('Stimulus lists are incomplete or contain duplicate words');
   }
   const jsPsych = initJsPsych({
@@ -86,9 +93,8 @@
       }
     }]
   });
-  jsPsych.data.addProperties({ participant_id: participantId, experiment_version: 'pilot-13', input_mode: touchMode ? 'touch' : 'keyboard' });
+  jsPsych.data.addProperties({ participant_id: participantId, experiment_version: 'pilot-14', input_mode: touchMode ? 'touch' : 'keyboard' });
   const timeline = [];
-  const categories = Object.keys(words);
   let lastStimulusWord = null;
 
   function secureRandomIndex(maxInclusive) {
@@ -124,16 +130,23 @@
   function instruction(title, left, right, note) {
     return {
       type: touchMode ? jsPsychHtmlButtonResponse : jsPsychHtmlKeyboardResponse,
-      stimulus: `<div class="card"><h2>${title}</h2><p>请尽量又快又准确地判断屏幕中央的词。</p><p>左侧 = ${left}　　右侧 = ${right}</p><p class="hint">${note}</p>${touchMode ? '' : '<p>按空格开始</p>'}</div>`,
+      stimulus: `<div class="card"><h2>${title}</h2><p>请看屏幕中央出现的词，尽量又快又准确地作答。</p><p>出现${left}，按左键（F）。</p><p>出现${right}，按右键（J）。</p><p>${touchMode ? '左键和右键就是屏幕下方的两个按钮，点击对应按钮作答。' : '左键是键盘上的 F 键，右键是键盘上的 J 键。'}</p><p class="hint">${note}</p>${touchMode ? '' : '<p>按空格开始</p>'}</div>`,
       choices: touchMode ? ['开始'] : [' '],
       ...(touchMode ? { button_html: choice => `<button class="touch-choice">${choice}</button>` } : {})
     };
   }
 
-  function addBlock(name, phase, condition, mapping, pairedCategoryCount) {
-    const left = Object.entries(mapping).filter(([, key]) => key === 'f').map(([cat]) => cat).join(' / ');
-    const right = Object.entries(mapping).filter(([, key]) => key === 'j').map(([cat]) => cat).join(' / ');
-    timeline.push(instruction(name, left, right, `${phase === 'practice' ? '练习阶段' : '正式阶段'}：请记住本轮左右两侧的类别。`));
+  function addBlock(target, name, phase, condition, pairedCategoryCount) {
+    const targetLabel = target.label;
+    const words = { [targetLabel]: target.words, ...sentimentWords };
+    const categories = Object.keys(words);
+    const mapping = condition === 'target_positive'
+      ? { [targetLabel]: 'f', 积极: 'f', 消极: 'j' }
+      : { [targetLabel]: 'f', 消极: 'f', 积极: 'j' };
+    const categoryNames = { [targetLabel]: `${targetLabel}运动`, 积极: '积极词', 消极: '消极词' };
+    const left = Object.entries(mapping).filter(([, key]) => key === 'f').map(([cat]) => categoryNames[cat]).join('或');
+    const right = Object.entries(mapping).filter(([, key]) => key === 'j').map(([cat]) => categoryNames[cat]).join('或');
+    timeline.push(instruction(name, left, right, `${phase === 'practice' ? '这是练习，可以先熟悉操作。' : '这是正式作答，请按本页提示完成。'}请记住这一组的按键规则。`));
 
     const items = shuffleWithoutAdjacentRepeats(categories.flatMap(category => {
       const pool = secureShuffle(words[category]);
@@ -151,6 +164,7 @@
         ...(touchMode ? { button_html: choice => `<button class="touch-choice">${choice}</button>` } : {}),
         data: {
           task: 'classification', phase, block: name, category: item.category,
+          target_id: target.id, target_label: targetLabel,
           word: item.word, expected_key: mapping[item.category],
           condition
         },
@@ -170,7 +184,7 @@
           },
           choices: 'NO_KEYS',
           trial_duration: 800,
-          data: { task: 'practice_feedback', phase, block: name }
+          data: { task: 'practice_feedback', phase, block: name, target_id: target.id, target_label: targetLabel }
         });
       }
     }
@@ -178,17 +192,17 @@
 
   timeline.push({
     type: touchMode ? jsPsychHtmlButtonResponse : jsPsychHtmlKeyboardResponse,
-    stimulus: `<div class="card"><h1>内隐联想实验试填</h1><p>实验分为四部分，每部分分为练习和正式两个环节，每环节各有两组分类任务。请根据每部分屏幕上方的指导语判断。${touchMode ? '每次点击 F（左）或 J（右）回答。' : '每次只按 F（左）或 J（右）回答。'}</p><p>请尽量又快又准确地作答，不要中途切换窗口。中途退出时，已完成部分也可能保存。</p><p>本实验收集数据仅用于学术研究。实验结束后请耐心等待数据保存。</p><p>${touchMode ? '同意参与本次实验请点击下方按钮开始。' : '同意参与本次实验请按空格开始。'}</p></div>`,
+    stimulus: `<div class="card"><h1>内隐联想实验试填</h1><p>实验先进行两组训练，使用慢传统运动词。训练结束后进入正式作答，依次出现慢传统、快传统、慢现代、快现代四类运动词，每类各有两组任务。</p><p>每组开始前，会告诉你出现哪些词按左键、出现哪些词按右键。请先看清提示，再开始作答。${touchMode ? '每次点击屏幕上的左键（F）或右键（J）回答。' : '每次按键盘上的 F 键（左）或 J 键（右）回答。'}</p><p>请尽量又快又准确地作答，不要中途切换窗口。中途退出时，已完成部分也可能保存。</p><p>本实验收集数据仅用于学术研究。实验结束后请耐心等待数据保存。</p><p>${touchMode ? '同意参与本次实验请点击下方按钮开始。' : '同意参与本次实验请按空格开始。'}</p></div>`,
     choices: touchMode ? ['同意并开始'] : [' '],
     ...(touchMode ? { button_html: choice => `<button class="touch-choice">${choice}</button>` } : {})
   });
 
-  const positiveMapping = { [targetLabel]: 'f', 积极: 'f', 消极: 'j' };
-  const negativeMapping = { [targetLabel]: 'f', 消极: 'f', 积极: 'j' };
-  addBlock('练习第一组', 'practice', 'target_positive', positiveMapping, 4);
-  addBlock('练习第二组', 'practice', 'target_negative', negativeMapping, 4);
-  addBlock('正式第一组', 'formal', 'target_positive', positiveMapping, 8);
-  addBlock('正式第二组', 'formal', 'target_negative', negativeMapping, 8);
+  addBlock(targets[0], '训练第一组：慢传统运动', 'practice', 'target_positive', 4);
+  addBlock(targets[0], '训练第二组：慢传统运动', 'practice', 'target_negative', 4);
+  for (const target of targets) {
+    addBlock(target, `正式 ${target.id}：${target.label}运动 · 第一组`, 'formal', 'target_positive', 8);
+    addBlock(target, `正式 ${target.id}：${target.label}运动 · 第二组`, 'formal', 'target_negative', 8);
+  }
 
   function summarizeTrials(rows) {
     const formal = rows.filter(row => row.phase === 'formal');
@@ -209,9 +223,12 @@
 
   function exportTrialsCsv() {
     const rows = jsPsych.data.get().filter({ task: 'classification', phase: 'formal' }).values();
-    const summary = summarizeTrials(rows);
+    const summaries = Object.fromEntries(targets.map(target => [
+      target.id, summarizeTrials(rows.filter(row => row.target_id === target.id))
+    ]));
     const columns = [
       'participant_id', 'experiment_version', 'input_mode', 'phase', 'block', 'condition',
+      'target_id', 'target_label',
       'word', 'category', 'expected_key', 'response_key', 'correct', 'rt_ms',
       'group_accuracy_pct', 'formal_group_1_accuracy_pct', 'formal_group_2_accuracy_pct'
     ];
@@ -220,27 +237,36 @@
       const text = String(value);
       return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
     };
-    const records = rows.map(row => [
-      row.participant_id, row.experiment_version, row.input_mode,
-      row.phase, row.block, row.condition, row.word, row.category, row.expected_key, row.response_key,
-      row.correct ? 1 : 0, row.rt,
-      row.condition === 'target_positive' ? summary.firstGroupAccuracy : summary.secondGroupAccuracy,
-      summary.firstGroupAccuracy, summary.secondGroupAccuracy
-    ]);
+    const records = rows.map(row => {
+      const summary = summaries[row.target_id];
+      return [
+        row.participant_id, row.experiment_version, row.input_mode,
+        row.phase, row.block, row.condition, row.target_id, row.target_label,
+        row.word, row.category, row.expected_key, row.response_key,
+        row.correct ? 1 : 0, row.rt,
+        row.condition === 'target_positive' ? summary.firstGroupAccuracy : summary.secondGroupAccuracy,
+        summary.firstGroupAccuracy, summary.secondGroupAccuracy
+      ];
+    });
     return '\uFEFF' + [columns, ...records].map(record => record.map(escapeCsv).join(',')).join('\r\n');
   }
 
   function showResults() {
     const rows = jsPsych.data.get().filter({ task: 'classification' }).values();
-    const { firstGroupAccuracy, secondGroupAccuracy, positive, negative, delta } = summarizeTrials(rows);
+    const results = targets.map(target => {
+      const { firstGroupAccuracy, secondGroupAccuracy, positive, negative, delta } =
+        summarizeTrials(rows.filter(row => row.target_id === target.id));
+      return `<section><h2>${target.id}：${target.label}运动</h2>
+        <p>正式第一组正确率：<strong>${firstGroupAccuracy ?? '无'}%</strong></p>
+        <p>正式第二组正确率：<strong>${secondGroupAccuracy ?? '无'}%</strong></p>
+        <p>运动词与积极词共用左键时，平均正确反应时：<strong>${positive ?? '无'} ms</strong></p>
+        <p>运动词与消极词共用左键时，平均正确反应时：<strong>${negative ?? '无'} ms</strong></p>
+        <p>反应时差（后一组 − 前一组）：<strong>${delta ?? '无'} ms</strong></p></section>`;
+    }).join('');
     document.body.innerHTML = `<main class="card" style="max-width:680px;margin:8vh auto;text-align:center">
       <h1>已完成作答</h1>
       <p id="save-status" class="saving">正在提交数据，请暂时不要关闭页面……</p>
-      <p>正式第一组正确率：<strong>${firstGroupAccuracy}%</strong></p>
-      <p>正式第二组正确率：<strong>${secondGroupAccuracy}%</strong></p>
-      <p>“${targetLabel} + 积极”平均正确反应时：<strong>${positive ?? '无'} ms</strong></p>
-      <p>“${targetLabel} + 消极”平均正确反应时：<strong>${negative ?? '无'} ms</strong></p>
-      <p>反应时差（后一组 − 前一组）：<strong>${delta ?? '无'} ms</strong></p>
+      ${results}
       <p class="hint">这里只是描述性结果。题量很少，且没有采用正式 IAT 的计分与质量控制流程，不能据此推断稳定的内隐态度。</p>
       <button class="button" id="download">下载 Excel 可打开的 CSV</button>
     </main>`;
